@@ -1,4 +1,9 @@
 #!/bin/bash
+# Exit codes: 0 success, 2 bad input, 3 unsupported hardware,
+# 4 acpi_call missing, 5 ACPI call failed.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
 
 ACPI_CALL=/proc/acpi/call
 dry_run=0
@@ -15,8 +20,27 @@ usage() {
 call_acpi() {
     if (( dry_run )); then
         printf '%s\n' "$1"
-    else
-        printf '%s\n' "$1" > "$ACPI_CALL"
+        return
+    fi
+
+    local vendor product result
+    if ! vendor=$(< /sys/class/dmi/id/sys_vendor) ||
+       ! product=$(< /sys/class/dmi/id/product_name) ||
+       [[ $vendor != Alienware || $product != 'Alienware 16X Aurora'* ]]; then
+        echo 'Unsupported laptop model' >&2
+        exit 3
+    fi
+    if [[ ! -e $ACPI_CALL ]]; then
+        echo 'acpi_call kernel module is not loaded' >&2
+        exit 4
+    fi
+    if ! printf '%s\n' "$1" > "$ACPI_CALL" || ! result=$(< "$ACPI_CALL"); then
+        echo 'ACPI call failed' >&2
+        exit 5
+    fi
+    if [[ $result == Error* ]]; then
+        printf '%s\n' "$result" >&2
+        exit 5
     fi
 }
 
