@@ -53,6 +53,13 @@ package that matches your kernel.
 | Arch LTS kernel | `acpi_call-lts` |
 | Any kernel with matching headers | `acpi_call-dkms` |
 
+Download the project:
+
+```sh
+git clone https://github.com/Hugo2049/alienware-16x-fan-control
+cd alienware-16x-fan-control
+```
+
 From the repository directory, run the installer. It loads `acpi_call` and
 configures it to load at boot.
 

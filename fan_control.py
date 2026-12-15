@@ -12,6 +12,12 @@ import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GLib
+try:
+    gi.require_version('GLibUnix', '2.0')
+    from gi.repository import GLibUnix
+    _signal_add = GLibUnix.signal_add
+except (ImportError, ValueError):
+    _signal_add = GLib.unix_signal_add  # older GLib
 from fan_commands import FanCommands, FanSliderDebounce, NOT_INSTALLED
 from sensors import get_cpu_temp, get_fan_rpm, get_gpu_name, get_gpu_state, get_gpu_temp
 from settings import load_settings, save_settings
@@ -231,7 +237,7 @@ class FanApp(Adw.Application):
         self.win = Adw.ApplicationWindow(application=app)
         self.win.connect('close-request', self.on_window_close)
         for signum in (signal.SIGINT, signal.SIGTERM):
-            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, self.on_exit_signal)
+            _signal_add(GLib.PRIORITY_DEFAULT, signum, self.on_exit_signal)
         self.win.set_title('Fan Control')
         self.win.set_default_size(520, 760)
         self.win.set_size_request(420, 500)
