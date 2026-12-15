@@ -4,6 +4,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GLib
 import subprocess, math, os
+from sensors import get_cpu_temp, get_fan_rpm, get_gpu_temp
 
 # Resolve the helper next to this script so the app works from any clone location
 HELPER   = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'fan_helper.sh')
@@ -11,56 +12,9 @@ CPU_COLOR = (0.216, 0.540, 0.867)
 GPU_COLOR = (0.114, 0.620, 0.459)
 MAX_RPM   = 7000
 
-def read_hwmon(path):
-    try:
-        with open(path) as f: return int(f.read().strip())
-    except: return 0
-
 def run_helper(*args):
     try: subprocess.run(['sudo', HELPER] + list(args), check=True)
     except Exception as e: print(f"Helper error: {e}")
-
-def _find_hwmon(name):
-    for i in range(20):
-        try:
-            with open(f'/sys/class/hwmon/hwmon{i}/name') as f:
-                if f.read().strip() == name:
-                    return i
-        except: pass
-    return None
-
-def get_cpu_temp():
-    hwmon = _find_hwmon('coretemp')
-    if hwmon is None: return 0
-    best = 0
-    for i in range(1, 30):
-        v = read_hwmon(f'/sys/class/hwmon/hwmon{hwmon}/temp{i}_input')
-        if v > best: best = v
-    return best // 1000 if best > 1000 else best
-
-def get_gpu_temp():
-    hwmon = _find_hwmon('dell_ddv')
-    if hwmon is None: return 0
-    base = f'/sys/class/hwmon/hwmon{hwmon}'
-    import glob
-    for label_file in glob.glob(f'{base}/temp*_label'):
-        try:
-            with open(label_file) as f:
-                if f.read().strip().lower() == 'video':
-                    input_file = label_file.replace('_label', '_input')
-                    v = read_hwmon(input_file)
-                    return v // 1000 if v > 1000 else v
-        except: pass
-    return 0
-
-def get_fan_rpm(fan):
-    for hwmon in range(10):
-        try:
-            name = open(f'/sys/class/hwmon/hwmon{hwmon}/name').read().strip()
-            if name == 'alienware_wmi':
-                return read_hwmon(f'/sys/class/hwmon/hwmon{hwmon}/fan{fan}_input')
-        except: pass
-    return 0
 
 class FanGauge(Gtk.DrawingArea):
     def __init__(self, color):

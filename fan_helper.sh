@@ -1,35 +1,70 @@
 #!/bin/bash
 
 ACPI_CALL=/proc/acpi/call
+dry_run=0
 
-call_acpi() {
-    echo "$1" > $ACPI_CALL
+usage() {
+    printf '%s\n' \
+        'Usage: fan_helper.sh [--dry-run] cpu <0-100>' \
+        '       fan_helper.sh [--dry-run] gpu <0-100>' \
+        '       fan_helper.sh [--dry-run] both <cpu%> <gpu%>' \
+        '       fan_helper.sh [--dry-run] profile <balanced|performance|quiet|gameshift>' >&2
+    exit 2
 }
 
-case "$1" in
+call_acpi() {
+    if (( dry_run )); then
+        printf '%s\n' "$1"
+    else
+        printf '%s\n' "$1" > "$ACPI_CALL"
+    fi
+}
+
+speed_hex() {
+    [[ $1 =~ ^[0123456789]+$ ]] || return 1
+
+    # Strip leading zeros before checking length and doing decimal arithmetic.
+    local speed=${1#"${1%%[!0]*}"}
+    speed=${speed:-0}
+    (( ${#speed} <= 3 && speed <= 100 )) || return 1
+    printf '%02X' "$speed"
+}
+
+if [[ ${1-} == --dry-run ]]; then
+    dry_run=1
+    shift
+fi
+
+case "${1-}" in
   cpu)
-    call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x02,0x32,0x$(printf '%02X' $2),0x00}"
+    [[ $# -eq 2 ]] || usage
+    cpu_speed=$(speed_hex "$2") || usage
+    call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x02,0x32,0x${cpu_speed},0x00}"
     ;;
   gpu)
-    call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x02,0x33,0x$(printf '%02X' $2),0x00}"
+    [[ $# -eq 2 ]] || usage
+    gpu_speed=$(speed_hex "$2") || usage
+    call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x02,0x33,0x${gpu_speed},0x00}"
     ;;
   both)
-    call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x02,0x32,0x$(printf '%02X' $2),0x00}"
-    call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x02,0x33,0x$(printf '%02X' $3),0x00}"
+    [[ $# -eq 3 ]] || usage
+    cpu_speed=$(speed_hex "$2") || usage
+    gpu_speed=$(speed_hex "$3") || usage
+    call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x02,0x32,0x${cpu_speed},0x00}"
+    call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x02,0x33,0x${gpu_speed},0x00}"
     ;;
   profile)
+    [[ $# -eq 2 ]] || usage
     case "$2" in
-      balanced)    call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x01,0xA0,0x00,0x00}" ;;
-      performance) call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x01,0xA1,0x00,0x00}" ;;
-      quiet)       call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x01,0xA3,0x00,0x00}" ;;
-      gameshift)   call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x01,0xAB,0x00,0x00}" ;;
+      balanced)    profile=0xA0 ;;
+      performance) profile=0xA1 ;;
+      quiet)       profile=0xA3 ;;
+      gameshift)   profile=0xAB ;;
+      *)           usage ;;
     esac
+    call_acpi "\_SB.AMWW.WMAX 0 0x15 {0x01,${profile},0x00,0x00}"
     ;;
   *)
-    echo "Usage: fan_helper.sh cpu <0-100>"
-    echo "       fan_helper.sh gpu <0-100>"
-    echo "       fan_helper.sh both <cpu%> <gpu%>"
-    echo "       fan_helper.sh profile <balanced|performance|quiet|gameshift>"
-    exit 1
+    usage
     ;;
 esac
