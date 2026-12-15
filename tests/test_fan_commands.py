@@ -1,8 +1,10 @@
 import subprocess
+from threading import Event
 
 import pytest
 
-from fan_commands import NOT_INSTALLED, REJECTED, helper_message, invoke_helper
+import fan_commands
+from fan_commands import FanCommands, NOT_INSTALLED, REJECTED, helper_message, invoke_helper
 
 
 @pytest.mark.parametrize(('code', 'stderr', 'message'), [
@@ -26,3 +28,37 @@ def test_invoke_helper_is_noninteractive_and_bounded(monkeypatch):
 
     monkeypatch.setattr(subprocess, 'run', fake_run)
     assert invoke_helper('/installed/helper', ('cpu', '42')) == REJECTED
+
+
+@pytest.mark.parametrize(('first', 'restore', 'restored'), [
+    (('both', '30', '40'), True, True),
+    (('both', '30', '40'), False, False),
+    (('profile', 'performance'), True, False),
+])
+def test_close_waits_for_in_flight_command_and_drops_the_queue(monkeypatch, first, restore, restored):
+    calls = []
+    started, release, closed = Event(), Event(), Event()
+
+    def fake_invoke(helper, args, timeout=5):
+        calls.append((args, timeout))
+        if args == first:
+            started.set()
+            assert release.wait(3)
+        return REJECTED
+
+    monkeypatch.setattr(fan_commands, 'invoke_helper', fake_invoke)
+    commands = FanCommands('/installed/helper')
+    commands.submit(first, lambda _result: None)
+    try:
+        assert started.wait(3)
+        commands.submit(('gpu', '100'), lambda _result: None)
+        commands.close(restore, closed.set)
+        assert not closed.is_set()
+    finally:
+        release.set()
+
+    assert closed.wait(3)
+    expected = [(first, 5)]
+    if restored:
+        expected.append((('profile', 'balanced'), 3))
+    assert calls == expected

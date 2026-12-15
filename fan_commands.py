@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 
 NOT_INSTALLED = 'Fan control is not installed. Run: sudo ./install.sh'
@@ -36,3 +37,36 @@ def invoke_helper(helper: str, args: tuple[str, ...], timeout: int = 5) -> str |
     except (OSError, subprocess.TimeoutExpired):
         return REJECTED
     return helper_message(result.returncode, result.stderr)
+
+
+class FanCommands:
+    """Serialize helper calls and restore only after any in-flight call has ended."""
+
+    def __init__(self, helper):
+        self.helper = helper
+        self.executor = ThreadPoolExecutor(max_workers=1)
+        self.pending = set()
+        self.manual_sent = False
+
+    def submit(self, args, on_result):
+        self.pending = {job for job in self.pending if not job.done()}
+        self.pending.add(self.executor.submit(self._run, args, on_result))
+
+    def _run(self, args, on_result):
+        if args[0] in ('cpu', 'gpu', 'both'):
+            # A two-fan command can change the first fan even if it reports failure.
+            self.manual_sent = True
+        on_result(invoke_helper(self.helper, args))
+
+    def close(self, restore, on_closed):
+        for job in self.pending:
+            job.cancel()
+        self.executor.submit(self._finish, restore, on_closed)
+        self.executor.shutdown(wait=False)
+
+    def _finish(self, restore, on_closed):
+        try:
+            if restore and self.manual_sent:
+                invoke_helper(self.helper, ('profile', 'balanced'), timeout=3)
+        finally:
+            on_closed()

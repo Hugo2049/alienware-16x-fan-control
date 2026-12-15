@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 import math
 import os
+import signal
 import sys
-from concurrent.futures import ThreadPoolExecutor
 
 if __name__ == '__main__' and os.geteuid() == 0:
     print('Fan Control must run as a regular user.', file=sys.stderr)
@@ -12,7 +12,7 @@ import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GLib
-from fan_commands import NOT_INSTALLED, invoke_helper
+from fan_commands import FanCommands, NOT_INSTALLED
 from sensors import get_cpu_temp, get_fan_rpm, get_gpu_state, get_gpu_temp
 
 INSTALLED_HELPER = '/usr/local/libexec/alienware-fan-control/fan-helper'
@@ -218,13 +218,18 @@ class FanApp(Adw.Application):
         self.connect('activate', self.on_activate)
         self.manual_mode = False
         self.win = None
-        self.helper_executor = ThreadPoolExecutor(max_workers=1)
+        self.commands = FanCommands(HELPER)
+        self.restore_on_exit = True
+        self.closing = False
 
     def on_activate(self, app):
         if self.win is not None:
             self.win.present()
             return
         self.win = Adw.ApplicationWindow(application=app)
+        self.win.connect('close-request', self.on_window_close)
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, self.on_exit_signal)
         self.win.set_title('Fan Control')
         self.win.set_default_size(500, 960)
         self.win.set_resizable(False)
@@ -413,19 +418,32 @@ class FanApp(Adw.Application):
         GLib.timeout_add(2000, self.update_sensors)
 
     def run_helper(self, *args):
+        if self.closing:
+            return
         if HELPER != INSTALLED_HELPER:
             self.show_helper_result(NOT_INSTALLED)
             return
-        self.helper_executor.submit(self._run_helper, args)
-
-    def _run_helper(self, args):
-        result = invoke_helper(HELPER, args)
-        GLib.idle_add(self.show_helper_result, result)
+        self.commands.submit(args, lambda result: GLib.idle_add(self.show_helper_result, result))
 
     def show_helper_result(self, message):
         if message is not None:
             self.helper_banner.set_title(message)
         self.helper_banner.set_revealed(message is not None)
+
+    def on_window_close(self, _window):
+        self.begin_shutdown()
+        return True
+
+    def on_exit_signal(self):
+        self.begin_shutdown()
+        return GLib.SOURCE_CONTINUE
+
+    def begin_shutdown(self):
+        if self.closing:
+            return
+        self.closing = True
+        self.win.set_sensitive(False)
+        self.commands.close(self.restore_on_exit, lambda: GLib.idle_add(self.quit))
 
     def set_manual(self):
         for b in self.preset_btns.values():
