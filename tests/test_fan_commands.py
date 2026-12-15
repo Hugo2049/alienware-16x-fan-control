@@ -33,8 +33,11 @@ def test_invoke_helper_is_noninteractive_and_bounded(monkeypatch):
 
 
 @pytest.mark.parametrize(('first', 'restore', 'restored'), [
-    (('both', '30', '40'), True, True),
-    (('both', '30', '40'), False, False),
+    (('cpu', '30'), True, True),
+    (('gpu', '40'), True, True),
+    (('cpu', '30'), False, False),
+    # Preset speeds ('profile' + 'both') are the user's chosen mode: keep them on exit.
+    (('both', '30', '40'), True, False),
     (('profile', 'performance'), True, False),
 ])
 def test_close_waits_for_in_flight_command_and_drops_the_queue(monkeypatch, first, restore, restored):
@@ -94,3 +97,17 @@ def test_debounce_sends_only_the_latest_speed_and_can_cancel():
     debounce.change('gpu', 63)
     fire(4)
     assert calls == [('cpu', '41'), ('gpu', '63')]
+
+
+def test_preset_after_slider_cancels_restore(monkeypatch):
+    calls, closed = [], Event()
+    monkeypatch.setattr(fan_commands, 'invoke_helper', lambda h, args, timeout=5: calls.append(args))
+    commands = FanCommands('/installed/helper')
+    done = Event()
+    sequence = (('cpu', '30'), ('profile', 'quiet'), ('both', '20', '20'))
+    for args in sequence:
+        commands.submit(args, lambda _result: len(calls) == len(sequence) and done.set())
+    assert done.wait(3)
+    commands.close(True, closed.set)
+    assert closed.wait(3)
+    assert ('profile', 'balanced') not in calls

@@ -30,6 +30,15 @@ CPU_COLOR = (0.216, 0.540, 0.867)
 GPU_COLOR = (0.114, 0.620, 0.459)
 MAX_RPM   = 7000
 
+# Fixed presets: (cpu %, gpu %, laptop profile, badge label). 'auto' leaves the fans to the laptop.
+PRESETS = {
+    'auto':        (None, None, 'balanced',    'Auto'),
+    'quiet':       (20,   20,   'quiet',       'Quiet'),
+    'balanced':    (50,   50,   'balanced',    'Balanced'),
+    'performance': (80,   80,   'performance', 'Performance'),
+    'gameshift':   (100,  100,  'gameshift',   'Game Shift'),
+}
+
 class FanGauge(Gtk.DrawingArea):
     def __init__(self, color):
         super().__init__()
@@ -226,7 +235,7 @@ class FanApp(Adw.Application):
         self.manual_mode = False
         self.win = None
         self.commands = FanCommands(HELPER)
-        self.slider_debounce = FanSliderDebounce(GLib.timeout_add, GLib.source_remove, self.run_helper)
+        self.slider_debounce = FanSliderDebounce(GLib.timeout_add, GLib.source_remove, self.send_manual_speed)
         self.settings = load_settings()
         self.closing = False
 
@@ -357,8 +366,6 @@ class FanApp(Adw.Application):
         for key, label in [('auto','Auto'),('quiet','Quiet'),('balanced','Balanced'),('performance','Performance'),('gameshift','Game Shift')]:
             btn = Gtk.Button(label=label)
             btn.connect('clicked', self.on_preset, key)
-            if key == 'balanced':
-                btn.add_css_class('suggested-action')
             prow.append(btn)
             self.preset_btns[key] = btn
 
@@ -438,6 +445,7 @@ class FanApp(Adw.Application):
         self.win.set_content(tb)
         self.win.present()
 
+        self.restore_saved_mode()
         self.update_sensors()
         GLib.timeout_add(2000, self.update_sensors)
 
@@ -498,46 +506,73 @@ class FanApp(Adw.Application):
             return
         self.closing = True
         self.slider_debounce.cancel()
+        if self.settings['restore_on_exit'] and self.settings['last_mode'] == 'manual':
+            # Slider speeds are undone on exit, so the laptop is back on automatic control.
+            self.settings['last_mode'] = 'auto'
+            save_settings(self.settings)
         self.win.set_sensitive(False)
         self.commands.close(self.settings['restore_on_exit'], lambda: GLib.idle_add(self.quit))
 
-    def set_manual(self):
-        for b in self.preset_btns.values():
-            b.remove_css_class('suggested-action')
-        self.mode_badge.set_label('Manual')
-        self.manual_mode = True
+    def show_mode(self, key):
+        """Highlight the preset button for key ('manual' highlights none) and set the badge."""
+        for k, b in self.preset_btns.items():
+            if k == key:
+                b.add_css_class('suggested-action')
+            else:
+                b.remove_css_class('suggested-action')
+        self.mode_badge.set_label('Manual' if key == 'manual' else PRESETS[key][3])
+        self.manual_mode = key == 'manual'
+
+    def set_sliders_quietly(self, cpu, gpu):
+        """Move the sliders without triggering their handlers (no fan commands)."""
+        for side, slider, value in (('cpu', self.cpu_slider, cpu), ('gpu', self.gpu_slider, gpu)):
+            handler = self.slider_handlers[side]
+            slider.handler_block(handler)
+            try:
+                slider.set_value(value)
+            finally:
+                slider.handler_unblock(handler)
+
+    def remember_mode(self, key):
+        self.settings['last_mode'] = key
+        save_settings(self.settings)
+
+    def restore_saved_mode(self):
+        """Show the mode chosen last time and re-apply it, so the window matches the laptop
+        (the laptop may have reset after a reboot or after the previous session's exit)."""
+        key = self.settings['last_mode']
+        if key == 'manual':
+            cpu, gpu = self.settings['manual_cpu'], self.settings['manual_gpu']
+            self.show_mode('manual')
+            self.set_sliders_quietly(cpu, gpu)
+            self.run_helper('cpu', str(cpu))
+            self.run_helper('gpu', str(gpu))
+        elif key != 'auto':
+            self.apply_preset(key)
+        else:
+            self.show_mode('auto')
 
     def on_slider_changed(self, slider, side):
-        self.set_manual()
+        self.show_mode('manual')
         self.slider_debounce.change(side, int(slider.get_value()))
+
+    def send_manual_speed(self, side, speed):
+        self.settings['manual_cpu'] = int(self.cpu_slider.get_value())
+        self.settings['manual_gpu'] = int(self.gpu_slider.get_value())
+        self.remember_mode('manual')
+        self.run_helper(side, speed)
 
     def on_preset(self, btn, key):
         self.slider_debounce.cancel()
-        for b in self.preset_btns.values():
-            b.remove_css_class('suggested-action')
-        btn.add_css_class('suggested-action')
-        self.manual_mode = False
+        self.apply_preset(key)
+        self.remember_mode(key)
 
-        presets = {
-            'auto':        (None, None, 'balanced', 'Auto'),
-            'quiet':       (20,   20,   'quiet',    'Quiet'),
-            'balanced':    (50,   50,   'balanced', 'Balanced'),
-            'performance': (80,   80,   'performance', 'Performance'),
-            'gameshift':   (100,  100,  'gameshift', 'Game Shift'),
-        }
-
-        cv, gv, profile, badge_label = presets[key]
-        self.mode_badge.set_label(badge_label)
+    def apply_preset(self, key):
+        cv, gv, profile, _label = PRESETS[key]
+        self.show_mode(key)
         self.run_helper('profile', profile)
-
         if cv is not None:
-            for side, slider, value in (('cpu', self.cpu_slider, cv), ('gpu', self.gpu_slider, gv)):
-                handler = self.slider_handlers[side]
-                slider.handler_block(handler)
-                try:
-                    slider.set_value(value)
-                finally:
-                    slider.handler_unblock(handler)
+            self.set_sliders_quietly(cv, gv)
             self.run_helper('both', str(cv), str(gv))
 
     def update_badge(self, badge, temp):
@@ -561,6 +596,9 @@ class FanApp(Adw.Application):
         else:
             cpu_pct = min(100, int(cpu_rpm / MAX_RPM * 100))
             gpu_pct = min(100, int(gpu_rpm / MAX_RPM * 100))
+            if self.settings['last_mode'] == 'auto':
+                # The laptop controls the fans: let the sliders show the real speed.
+                self.set_sliders_quietly(cpu_pct, gpu_pct)
 
         self.cpu_gauge.set_value(cpu_pct, cpu_rpm)
         self.gpu_gauge.set_value(gpu_pct, gpu_rpm)

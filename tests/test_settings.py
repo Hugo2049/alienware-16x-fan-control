@@ -20,6 +20,9 @@ def test_defaults_and_home_fallback(tmp_path, monkeypatch):
         'show_rpm_graph': True,
         'use_nvidia': True,
         'restore_on_exit': True,
+        'last_mode': 'auto',
+        'manual_cpu': 50,
+        'manual_gpu': 50,
     }
 
 
@@ -68,6 +71,9 @@ def test_non_boolean_and_unknown_values_are_ignored():
         'show_rpm_graph': False,
         'use_nvidia': True,
         'restore_on_exit': True,
+        'last_mode': 'auto',
+        'manual_cpu': 50,
+        'manual_gpu': 50,
     }
 
 
@@ -83,3 +89,16 @@ def test_failed_replace_preserves_the_previous_settings(monkeypatch):
     path = settings.settings_path()
     assert settings.load_settings() == saved
     assert list(path.parent.iterdir()) == [path]
+
+
+@pytest.mark.parametrize('stored,expected', [
+    ({'last_mode': 'gameshift', 'manual_cpu': 0, 'manual_gpu': 100}, ('gameshift', 0, 100)),
+    ({'last_mode': 'turbo', 'manual_cpu': 101, 'manual_gpu': -1}, ('auto', 50, 50)),
+    ({'last_mode': 1, 'manual_cpu': True, 'manual_gpu': '70'}, ('auto', 50, 50)),
+])
+def test_mode_and_manual_speeds_are_validated(tmp_path, stored, expected):
+    path = tmp_path / 'alienware-fan-control/settings.json'
+    path.parent.mkdir()
+    path.write_text(json.dumps(stored))
+    loaded = settings.load_settings()
+    assert (loaded['last_mode'], loaded['manual_cpu'], loaded['manual_gpu']) == expected

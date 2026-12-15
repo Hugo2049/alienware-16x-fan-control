@@ -98,9 +98,11 @@ Open the header-bar menu to change these switches. All four are on by default.
 - Restore automatic control on exit
 
 The NVIDIA temperature reading uses `nvidia-smi` when installed and the GPU is
-awake. Otherwise the app uses the Dell Video sensor if available. When restore
-is enabled and the app has sent a manual speed, closing the app requests the
-balanced profile before quitting. Settings are saved in
+awake. Otherwise the app uses the Dell Video sensor if available. The app remembers the mode you chose last (a preset or your manual slider speeds) and
+applies it again when it opens, so the window always matches what the fans are doing.
+Presets stay active after you close the app. With "Restore automatic control on exit"
+enabled, manual slider speeds are undone when the app closes and the laptop's balanced
+profile takes over again. Settings are saved in
 `$XDG_CONFIG_HOME/alienware-fan-control/settings.json`, with
 `~/.config/alienware-fan-control/settings.json` as the fallback.
 

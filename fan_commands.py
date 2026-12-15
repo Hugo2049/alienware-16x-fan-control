@@ -46,6 +46,8 @@ class FanCommands:
         self.helper = helper
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.pending = set()
+        # True while the fans run at slider speeds set by this session; a profile
+        # command (sent by every preset) hands fan control back to that profile.
         self.manual_sent = False
 
     def submit(self, args, on_result):
@@ -53,9 +55,11 @@ class FanCommands:
         self.pending.add(self.executor.submit(self._run, args, on_result))
 
     def _run(self, args, on_result):
-        if args[0] in ('cpu', 'gpu', 'both'):
-            # A two-fan command can change the first fan even if it reports failure.
+        if args[0] in ('cpu', 'gpu'):
+            # Set before running: the fan may change even if the helper reports failure.
             self.manual_sent = True
+        elif args[0] == 'profile':
+            self.manual_sent = False
         on_result(invoke_helper(self.helper, args))
 
     def close(self, restore, on_closed):

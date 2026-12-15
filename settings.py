@@ -11,7 +11,11 @@ _DEFAULTS = {
     'show_rpm_graph': True,
     'use_nvidia': True,
     'restore_on_exit': True,
+    'last_mode': 'auto',
+    'manual_cpu': 50,
+    'manual_gpu': 50,
 }
+MODES = ('auto', 'quiet', 'balanced', 'performance', 'gameshift', 'manual')
 
 
 def settings_path() -> Path:
@@ -20,23 +24,31 @@ def settings_path() -> Path:
     return base / 'alienware-fan-control' / 'settings.json'
 
 
-def _validated(data) -> dict[str, bool]:
+def _valid(key, value) -> bool:
+    if key == 'last_mode':
+        return value in MODES
+    if key in ('manual_cpu', 'manual_gpu'):
+        return type(value) is int and 0 <= value <= 100
+    return isinstance(value, bool)
+
+
+def _validated(data) -> dict:
     settings = _DEFAULTS.copy()
     if isinstance(data, dict):
         for key in settings:
-            if isinstance(data.get(key), bool):
+            if key in data and _valid(key, data[key]):
                 settings[key] = data[key]
     return settings
 
 
-def load_settings() -> dict[str, bool]:
+def load_settings() -> dict:
     try:
         return _validated(json.loads(settings_path().read_text(encoding='utf-8')))
     except (OSError, ValueError, RuntimeError):
         return _DEFAULTS.copy()
 
 
-def save_settings(settings: dict[str, bool]) -> bool:
+def save_settings(settings: dict) -> bool:
     temporary_path = None
     try:
         path = settings_path()
