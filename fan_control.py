@@ -6,13 +6,18 @@ from gi.repository import Gtk, Adw, GLib
 import subprocess, math, os
 from sensors import get_cpu_temp, get_fan_rpm, get_gpu_temp
 
-# Resolve the helper next to this script so the app works from any clone location
-HELPER   = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'fan_helper.sh')
+INSTALLED_HELPER = '/usr/local/libexec/alienware-fan-control/fan-helper'
+HELPER = INSTALLED_HELPER if os.path.exists(INSTALLED_HELPER) else os.path.join(
+    os.path.dirname(os.path.realpath(__file__)), 'fan_helper.sh',
+)
 CPU_COLOR = (0.216, 0.540, 0.867)
 GPU_COLOR = (0.114, 0.620, 0.459)
 MAX_RPM   = 7000
 
 def run_helper(*args):
+    if HELPER != INSTALLED_HELPER:
+        print('Fan control is not installed. Run: sudo ./install.sh')
+        return
     try: subprocess.run(['sudo', HELPER] + list(args), check=True)
     except Exception as e: print(f"Helper error: {e}")
 

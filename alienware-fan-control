@@ -1,0 +1,2 @@
+#!/bin/bash
+exec /usr/bin/python3 /usr/local/share/alienware-fan-control/fan_control.py "$@"

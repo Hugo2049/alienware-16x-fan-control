@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Alienware Fan Control
+Exec=alienware-fan-control
+Categories=System;Settings;
+Terminal=false
