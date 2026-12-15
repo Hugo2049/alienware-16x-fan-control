@@ -92,5 +92,14 @@ testing on Linux via acpi_call.
 Claude: https://claude.ai
 Anthropic: https://anthropic.com
 
+### Contributors
+
+- **[playmyskay](https://github.com/playmyskay)** — dynamic hwmon sensor discovery
+  so temperatures work regardless of hwmon numbering (PR #1), live temperature
+  and fan RPM history graphs (PR #2), and the original fix for the hard-coded
+  helper path. Thank you, and sorry for closing PR #2 by mistake!
+- **[My-Random-Thoughts](https://github.com/My-Random-Thoughts)** — reported the
+  hard-coded helper path (issue #3).
+
 ## License
 GPL-2.0
