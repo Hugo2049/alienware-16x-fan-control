@@ -30,6 +30,7 @@ def test_staged_install_twice_and_uninstall(tmp_path):
         RULE: 0o440,
         f'{APP}/fan_control.py': 0o755,
         f'{APP}/sensors.py': 0o644,
+        f'{APP}/fan_commands.py': 0o644,
         'usr/local/bin/alienware-fan-control': 0o755,
         'usr/local/share/applications/alienware-fan-control.desktop': 0o644,
         'etc/modules-load.d/alienware-fan-control.conf': 0o644,

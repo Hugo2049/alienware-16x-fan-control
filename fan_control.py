@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
+import math
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+if __name__ == '__main__' and os.geteuid() == 0:
+    print('Fan Control must run as a regular user.', file=sys.stderr)
+    raise SystemExit(1)
+
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GLib
-import subprocess, math, os
+from fan_commands import NOT_INSTALLED, invoke_helper
 from sensors import get_cpu_temp, get_fan_rpm, get_gpu_temp
 
 INSTALLED_HELPER = '/usr/local/libexec/alienware-fan-control/fan-helper'
@@ -13,13 +22,6 @@ HELPER = INSTALLED_HELPER if os.path.exists(INSTALLED_HELPER) else os.path.join(
 CPU_COLOR = (0.216, 0.540, 0.867)
 GPU_COLOR = (0.114, 0.620, 0.459)
 MAX_RPM   = 7000
-
-def run_helper(*args):
-    if HELPER != INSTALLED_HELPER:
-        print('Fan control is not installed. Run: sudo ./install.sh')
-        return
-    try: subprocess.run(['sudo', HELPER] + list(args), check=True)
-    except Exception as e: print(f"Helper error: {e}")
 
 class FanGauge(Gtk.DrawingArea):
     def __init__(self, color):
@@ -215,8 +217,13 @@ class FanApp(Adw.Application):
         super().__init__(application_id='com.hbwal.fancontrol')
         self.connect('activate', self.on_activate)
         self.manual_mode = False
+        self.win = None
+        self.helper_executor = ThreadPoolExecutor(max_workers=1)
 
     def on_activate(self, app):
+        if self.win is not None:
+            self.win.present()
+            return
         self.win = Adw.ApplicationWindow(application=app)
         self.win.set_title('Fan Control')
         self.win.set_default_size(500, 960)
@@ -225,6 +232,10 @@ class FanApp(Adw.Application):
         tb = Adw.ToolbarView()
         header = Adw.HeaderBar()
         tb.add_top_bar(header)
+        self.helper_banner = Adw.Banner()
+        tb.add_top_bar(self.helper_banner)
+        if HELPER != INSTALLED_HELPER:
+            self.show_helper_result(NOT_INSTALLED)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         root.set_margin_start(16)
@@ -401,6 +412,21 @@ class FanApp(Adw.Application):
         self.update_sensors()
         GLib.timeout_add(2000, self.update_sensors)
 
+    def run_helper(self, *args):
+        if HELPER != INSTALLED_HELPER:
+            self.show_helper_result(NOT_INSTALLED)
+            return
+        self.helper_executor.submit(self._run_helper, args)
+
+    def _run_helper(self, args):
+        result = invoke_helper(HELPER, args)
+        GLib.idle_add(self.show_helper_result, result)
+
+    def show_helper_result(self, message):
+        if message is not None:
+            self.helper_banner.set_title(message)
+        self.helper_banner.set_revealed(message is not None)
+
     def set_manual(self):
         for b in self.preset_btns.values():
             b.remove_css_class('suggested-action')
@@ -410,12 +436,12 @@ class FanApp(Adw.Application):
     def on_cpu_slider(self, s):
         self.set_manual()
         pct = int(s.get_value())
-        run_helper('cpu', str(pct))
+        self.run_helper('cpu', str(pct))
 
     def on_gpu_slider(self, s):
         self.set_manual()
         pct = int(s.get_value())
-        run_helper('gpu', str(pct))
+        self.run_helper('gpu', str(pct))
 
     def on_preset(self, btn, key):
         for b in self.preset_btns.values():
@@ -433,12 +459,12 @@ class FanApp(Adw.Application):
 
         cv, gv, profile, badge_label = presets[key]
         self.mode_badge.set_label(badge_label)
-        run_helper('profile', profile)
+        self.run_helper('profile', profile)
 
         if cv is not None:
             self.cpu_slider.set_value(cv)
             self.gpu_slider.set_value(gv)
-            run_helper('both', str(cv), str(gv))
+            self.run_helper('both', str(cv), str(gv))
 
     def update_badge(self, badge, temp):
         badge.remove_css_class('success')
@@ -475,4 +501,5 @@ class FanApp(Adw.Application):
         self.rpm_graph.push(cpu_rpm, gpu_rpm)
         return True
 
-FanApp().run()
+if __name__ == '__main__':
+    raise SystemExit(FanApp().run())

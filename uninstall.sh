@@ -21,7 +21,7 @@ rm -f -- \
     "$destdir/etc/modules-load.d/alienware-fan-control.conf" \
     "$destdir/usr/local/bin/alienware-fan-control" \
     "$destdir/usr/local/share/applications/alienware-fan-control.desktop" \
-    "$helper_dir/fan-helper" "$app_dir/fan_control.py" "$app_dir/sensors.py"
+    "$helper_dir/fan-helper" "$app_dir/fan_control.py" "$app_dir/sensors.py" "$app_dir/fan_commands.py"
 for directory in "$helper_dir" "$app_dir"; do
     if [[ -d $directory ]]; then
         rmdir --ignore-fail-on-non-empty -- "$directory"
