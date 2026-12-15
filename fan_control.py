@@ -13,7 +13,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GLib
 from fan_commands import NOT_INSTALLED, invoke_helper
-from sensors import get_cpu_temp, get_fan_rpm, get_gpu_temp
+from sensors import get_cpu_temp, get_fan_rpm, get_gpu_state, get_gpu_temp
 
 INSTALLED_HELPER = '/usr/local/libexec/alienware-fan-control/fan-helper'
 HELPER = INSTALLED_HELPER if os.path.exists(INSTALLED_HELPER) else os.path.join(
@@ -492,6 +492,7 @@ class FanApp(Adw.Application):
         self.gpu_gauge.set_value(gpu_pct, gpu_rpm)
         self.update_badge(self.cpu_badge, cpu_temp)
         self.update_badge(self.gpu_badge, gpu_temp)
+        self.gpu_badge.set_tooltip_text('GPU sleeping' if get_gpu_state() == 'sleeping' else None)
 
         self.stat_labels['cpu_rpm'].set_label(f'{cpu_rpm:,}')
         self.stat_labels['gpu_rpm'].set_label(f'{gpu_rpm:,}')

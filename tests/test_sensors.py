@@ -58,7 +58,7 @@ def test_missing_sysfs_root_returns_defaults(tmp_path):
     assert sensors.find_hwmon('coretemp', root) is None
     assert sensors.get_fan_rpm(1, root) == 0
     assert sensors.get_cpu_temp(root) == 0
-    assert sensors.get_gpu_temp(root, smi_cmd=[]) == 0
+    assert sensors.get_gpu_temp(root, use_nvidia=False) == 0
 
 
 def test_get_fan_rpm_reads_the_requested_fan(tmp_path):
@@ -112,12 +112,29 @@ def dell_video(tmp_path):
     })
 
 
-def test_get_gpu_temp_prefers_first_nvidia_reading(dell_video):
+def make_pci_device(root, address, vendor, device_class, status):
+    device = root / address
+    (device / 'power').mkdir(parents=True)
+    (device / 'vendor').write_text(vendor, encoding='utf-8')
+    (device / 'class').write_text(device_class, encoding='utf-8')
+    if status is not None:
+        (device / 'power/runtime_status').write_text(status, encoding='utf-8')
+    return device
+
+
+@pytest.fixture
+def active_pci(tmp_path):
+    root = tmp_path / 'pci'
+    make_pci_device(root, '0000:01:00.0', '0x10de', '0x030200', 'active\n')
+    return str(root)
+
+
+def test_get_gpu_temp_prefers_first_nvidia_reading(dell_video, active_pci):
     command = [sys.executable, '-c', "import sys; sys.stdout.buffer.write(b' 62\\n\\xff')"]
-    assert sensors.get_gpu_temp(str(dell_video.parent), command) == 62
+    assert sensors.get_gpu_temp(str(dell_video.parent), command, pci_root=active_pci) == 62
 
 
-def test_get_gpu_temp_keeps_a_zero_from_the_default_nvidia_command(dell_video, monkeypatch):
+def test_get_gpu_temp_keeps_a_zero_from_the_default_nvidia_command(dell_video, active_pci, monkeypatch):
     def fake_run(command, **kwargs):
         assert command == [
             'nvidia-smi', '--query-gpu=temperature.gpu', '--format=csv,noheader,nounits',
@@ -125,7 +142,7 @@ def test_get_gpu_temp_keeps_a_zero_from_the_default_nvidia_command(dell_video, m
         return subprocess.CompletedProcess(command, 0, stdout='0\n')
 
     monkeypatch.setattr(sensors.subprocess, 'run', fake_run)
-    assert sensors.get_gpu_temp(str(dell_video.parent)) == 0
+    assert sensors.get_gpu_temp(str(dell_video.parent), pci_root=active_pci) == 0
 
 
 @pytest.mark.parametrize('program', [
@@ -134,12 +151,12 @@ def test_get_gpu_temp_keeps_a_zero_from_the_default_nvidia_command(dell_video, m
     "print('4_2')",
     "print(59); raise SystemExit(1)",
 ])
-def test_get_gpu_temp_falls_back_for_bad_command_output(dell_video, program):
+def test_get_gpu_temp_falls_back_for_bad_command_output(dell_video, active_pci, program):
     command = [sys.executable, '-c', program]
-    assert sensors.get_gpu_temp(str(dell_video.parent), command) == 48
+    assert sensors.get_gpu_temp(str(dell_video.parent), command, pci_root=active_pci) == 48
 
 
-def test_get_gpu_temp_retries_after_timeout(dell_video, monkeypatch):
+def test_get_gpu_temp_retries_after_timeout(dell_video, active_pci, monkeypatch):
     command = ['fake-smi']
     attempts = 0
 
@@ -154,11 +171,11 @@ def test_get_gpu_temp_retries_after_timeout(dell_video, monkeypatch):
 
     monkeypatch.setattr(sensors.subprocess, 'run', fake_run)
     root = str(dell_video.parent)
-    assert sensors.get_gpu_temp(root, command) == 48
-    assert sensors.get_gpu_temp(root, command) == 56
+    assert sensors.get_gpu_temp(root, command, pci_root=active_pci) == 48
+    assert sensors.get_gpu_temp(root, command, pci_root=active_pci) == 56
 
 
-def test_get_gpu_temp_caches_missing_executable(dell_video, monkeypatch):
+def test_get_gpu_temp_caches_missing_executable(dell_video, active_pci, monkeypatch):
     root = dell_video.parent
     missing = str(root / 'missing-smi')
     working = [sys.executable, '-c', 'print(56)']
@@ -170,9 +187,9 @@ def test_get_gpu_temp_caches_missing_executable(dell_video, monkeypatch):
         return run(args, **kwargs)
 
     monkeypatch.setattr(sensors.subprocess, 'run', tracked_run)
-    assert sensors.get_gpu_temp(str(root), [missing]) == 48
-    assert sensors.get_gpu_temp(str(root), [missing, '--second-call']) == 48
-    assert sensors.get_gpu_temp(str(root), working) == 56
+    assert sensors.get_gpu_temp(str(root), [missing], pci_root=active_pci) == 48
+    assert sensors.get_gpu_temp(str(root), [missing, '--second-call'], pci_root=active_pci) == 48
+    assert sensors.get_gpu_temp(str(root), working, pci_root=active_pci) == 56
     assert attempts == [missing, working[0]]
 
 
@@ -183,4 +200,38 @@ def test_get_gpu_temp_handles_invalid_or_subdegree_video_readings(dell_video, re
         path.unlink()
     else:
         path.write_text(reading, encoding='utf-8')
-    assert sensors.get_gpu_temp(str(dell_video.parent), smi_cmd=[]) == 0
+    assert sensors.get_gpu_temp(str(dell_video.parent), use_nvidia=False) == 0
+
+
+def test_nvidia_state_ignores_audio_and_other_vendors(tmp_path):
+    pci = str(tmp_path)
+    make_pci_device(tmp_path, '0000:01:00.1', '0x10de', '0x040300', 'active')
+    make_pci_device(tmp_path, '0000:00:02.0', '0x8086', '0x030000', 'active')
+    assert sensors.nvidia_gpu_awake(pci) is None
+    assert sensors.get_gpu_state(pci) == 'none'
+
+    make_pci_device(tmp_path, '0000:01:00.0', '0x10de', '0x030000', None)
+    assert sensors.nvidia_gpu_awake(pci) is False
+    assert sensors.get_gpu_state(pci) == 'sleeping'
+
+    make_pci_device(tmp_path, '0000:02:00.0', '0x10de', '0x030200', 'active\n')
+    assert sensors.nvidia_gpu_awake(pci) is True
+    assert sensors.get_gpu_state(pci) == 'active'
+
+
+@pytest.mark.parametrize(('status', 'use_nvidia', 'runs'), [
+    ('suspended', True, False),
+    ('active', False, False),
+    ('active', True, True),
+    (None, True, False),
+])
+def test_get_gpu_temp_only_runs_nvidia_when_enabled_and_awake(dell_video, status, use_nvidia, runs):
+    root = dell_video.parent
+    pci = root / 'pci'
+    if status is not None:
+        make_pci_device(pci, '0000:01:00.0', '0x10de', '0x030000', status)
+    marker = root / 'smi-ran'
+    command = [sys.executable, '-c', 'import pathlib, sys; pathlib.Path(sys.argv[1]).touch(); print(64)', str(marker)]
+    result = sensors.get_gpu_temp(str(root), command, use_nvidia=use_nvidia, pci_root=str(pci))
+    assert result == (64 if runs else 48)
+    assert marker.exists() is runs

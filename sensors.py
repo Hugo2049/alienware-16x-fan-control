@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 HWMON_ROOT = '/sys/class/hwmon'
+PCI_ROOT = '/sys/bus/pci/devices'
 
 _SENSOR_DIRECTORY = re.compile(r'hwmon[0-9]+')
 _INTEGER = re.compile(r'[+-]?[0-9]+')
@@ -88,10 +89,40 @@ def _get_nvidia_temp(command: list[str]) -> int | None:
     return _parse_int(result.stdout.partition('\n')[0])
 
 
-def get_gpu_temp(root: str = HWMON_ROOT, smi_cmd: list[str] | None = None) -> int:
-    temperature = _get_nvidia_temp(_NVIDIA_SMI if smi_cmd is None else smi_cmd)
-    if temperature is not None:
-        return temperature
+def _nvidia_devices(pci_root: str):
+    try:
+        for device in Path(pci_root).iterdir():
+            if (_read_text(device / 'vendor').lower() == '0x10de'
+                    and _read_text(device / 'class').lower().startswith('0x03')):
+                yield device
+    except (OSError, ValueError):
+        return
+
+
+def nvidia_gpu_awake(pci_root: str = PCI_ROOT) -> bool | None:
+    found = False
+    for device in _nvidia_devices(pci_root):
+        found = True
+        if _read_text(device / 'power' / 'runtime_status') == 'active':
+            return True
+    return False if found else None
+
+
+def get_gpu_state(pci_root: str = PCI_ROOT) -> str:
+    awake = nvidia_gpu_awake(pci_root)
+    if awake is None:
+        return 'none'
+    return 'active' if awake else 'sleeping'
+
+
+def get_gpu_temp(
+    root: str = HWMON_ROOT, smi_cmd: list[str] | None = None,
+    use_nvidia: bool = True, pci_root: str = PCI_ROOT,
+) -> int:
+    if use_nvidia and nvidia_gpu_awake(pci_root) is True:
+        temperature = _get_nvidia_temp(_NVIDIA_SMI if smi_cmd is None else smi_cmd)
+        if temperature is not None:
+            return temperature
 
     device = find_hwmon('dell_ddv', root)
     if device is None:
