@@ -70,3 +70,30 @@ class FanCommands:
                 invoke_helper(self.helper, ('profile', 'balanced'), timeout=3)
         finally:
             on_closed()
+
+
+class FanSliderDebounce:
+    """Send the last requested speed after a pause in changes to that slider."""
+
+    def __init__(self, schedule, cancel_source, send):
+        self.schedule = schedule
+        self.cancel_source = cancel_source
+        self.send = send
+        self.sources = {}
+
+    def change(self, side, speed):
+        previous = self.sources.pop(side, None)
+        if previous is not None:
+            self.cancel_source(previous)
+
+        def send_latest():
+            del self.sources[side]
+            self.send(side, str(speed))
+            return False
+
+        self.sources[side] = self.schedule(300, send_latest)
+
+    def cancel(self):
+        for source in self.sources.values():
+            self.cancel_source(source)
+        self.sources.clear()

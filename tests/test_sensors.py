@@ -235,3 +235,17 @@ def test_get_gpu_temp_only_runs_nvidia_when_enabled_and_awake(dell_video, status
     result = sensors.get_gpu_temp(str(root), command, use_nvidia=use_nvidia, pci_root=str(pci))
     assert result == (64 if runs else 48)
     assert marker.exists() is runs
+
+
+def test_get_gpu_name_reads_model_without_a_gpu_command(tmp_path):
+    pci = tmp_path / 'pci'
+    info = tmp_path / 'info'
+    device = make_pci_device(pci, '0000:01:00.0', '0x10de', '0x030000', 'suspended')
+    assert sensors.get_gpu_name(str(pci), str(info)) is None
+    (device / 'label').write_text('Laptop graphics\n')
+    assert sensors.get_gpu_name(str(pci), str(info)) == 'Laptop graphics'
+
+    details = info / device.name / 'information'
+    details.parent.mkdir(parents=True)
+    details.write_text('IRQ: 2\nModel: Example GPU\n')
+    assert sensors.get_gpu_name(str(pci), str(info)) == 'Example GPU'

@@ -115,6 +115,22 @@ def get_gpu_state(pci_root: str = PCI_ROOT) -> str:
     return 'active' if awake else 'sleeping'
 
 
+def get_gpu_name(
+    pci_root: str = PCI_ROOT, info_root: str = '/proc/driver/nvidia/gpus',
+) -> str | None:
+    """Look up the model using driver metadata, without running a GPU command."""
+    for device in _nvidia_devices(pci_root):
+        information = _read_text(Path(info_root) / device.name / 'information')
+        for line in information.splitlines():
+            key, _, model = line.partition(':')
+            if key.strip() == 'Model' and model.strip():
+                return model.strip()
+        label = _read_text(device / 'label')
+        if label:
+            return label
+    return None
+
+
 def get_gpu_temp(
     root: str = HWMON_ROOT, smi_cmd: list[str] | None = None,
     use_nvidia: bool = True, pci_root: str = PCI_ROOT,

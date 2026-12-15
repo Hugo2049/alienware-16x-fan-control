@@ -12,8 +12,8 @@ import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GLib
-from fan_commands import FanCommands, NOT_INSTALLED
-from sensors import get_cpu_temp, get_fan_rpm, get_gpu_state, get_gpu_temp
+from fan_commands import FanCommands, FanSliderDebounce, NOT_INSTALLED
+from sensors import get_cpu_temp, get_fan_rpm, get_gpu_name, get_gpu_state, get_gpu_temp
 
 INSTALLED_HELPER = '/usr/local/libexec/alienware-fan-control/fan-helper'
 HELPER = INSTALLED_HELPER if os.path.exists(INSTALLED_HELPER) else os.path.join(
@@ -219,6 +219,7 @@ class FanApp(Adw.Application):
         self.manual_mode = False
         self.win = None
         self.commands = FanCommands(HELPER)
+        self.slider_debounce = FanSliderDebounce(GLib.timeout_add, GLib.source_remove, self.run_helper)
         self.restore_on_exit = True
         self.closing = False
 
@@ -231,8 +232,9 @@ class FanApp(Adw.Application):
         for signum in (signal.SIGINT, signal.SIGTERM):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, self.on_exit_signal)
         self.win.set_title('Fan Control')
-        self.win.set_default_size(500, 960)
-        self.win.set_resizable(False)
+        self.win.set_default_size(520, 760)
+        self.win.set_size_request(420, 500)
+        self.win.set_resizable(True)
 
         tb = Adw.ToolbarView()
         header = Adw.HeaderBar()
@@ -255,7 +257,11 @@ class FanApp(Adw.Application):
         t1 = Gtk.Label(label='Fan control')
         t1.set_halign(Gtk.Align.START)
         t1.add_css_class('title-2')
-        t2 = Gtk.Label(label='Alienware 16X Aurora · RTX 5070')
+        gpu_name = get_gpu_name()
+        model_title = f'Alienware 16X Aurora · {gpu_name}' if gpu_name else 'Alienware 16X Aurora'
+        t2 = Gtk.Label(label=model_title)
+        t2.set_max_width_chars(44)
+        t2.set_wrap(True)
         t2.set_halign(Gtk.Align.START)
         t2.add_css_class('caption')
         t2.add_css_class('dim-label')
@@ -269,6 +275,7 @@ class FanApp(Adw.Application):
 
         # Gauges row
         gbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.slider_handlers = {}
         for side in ('cpu', 'gpu'):
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             card.add_css_class('card')
@@ -305,7 +312,7 @@ class FanApp(Adw.Application):
             slider.add_mark(0, Gtk.PositionType.BOTTOM, '0%')
             slider.add_mark(50, Gtk.PositionType.BOTTOM, '50%')
             slider.add_mark(100, Gtk.PositionType.BOTTOM, '100%')
-            slider.connect('value-changed', self.on_cpu_slider if side=='cpu' else self.on_gpu_slider)
+            self.slider_handlers[side] = slider.connect('value-changed', self.on_slider_changed, side)
             card.append(slider)
 
             gbox.append(card)
@@ -410,7 +417,12 @@ class FanApp(Adw.Application):
         rcard.append(self.rpm_graph)
         root.append(rcard)
 
-        tb.set_content(root)
+        scroller = Gtk.ScrolledWindow(
+            hscrollbar_policy=Gtk.PolicyType.NEVER,
+            vscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+        )
+        scroller.set_child(root)
+        tb.set_content(scroller)
         self.win.set_content(tb)
         self.win.present()
 
@@ -442,6 +454,7 @@ class FanApp(Adw.Application):
         if self.closing:
             return
         self.closing = True
+        self.slider_debounce.cancel()
         self.win.set_sensitive(False)
         self.commands.close(self.restore_on_exit, lambda: GLib.idle_add(self.quit))
 
@@ -451,17 +464,12 @@ class FanApp(Adw.Application):
         self.mode_badge.set_label('Manual')
         self.manual_mode = True
 
-    def on_cpu_slider(self, s):
+    def on_slider_changed(self, slider, side):
         self.set_manual()
-        pct = int(s.get_value())
-        self.run_helper('cpu', str(pct))
-
-    def on_gpu_slider(self, s):
-        self.set_manual()
-        pct = int(s.get_value())
-        self.run_helper('gpu', str(pct))
+        self.slider_debounce.change(side, int(slider.get_value()))
 
     def on_preset(self, btn, key):
+        self.slider_debounce.cancel()
         for b in self.preset_btns.values():
             b.remove_css_class('suggested-action')
         btn.add_css_class('suggested-action')
@@ -480,8 +488,13 @@ class FanApp(Adw.Application):
         self.run_helper('profile', profile)
 
         if cv is not None:
-            self.cpu_slider.set_value(cv)
-            self.gpu_slider.set_value(gv)
+            for side, slider, value in (('cpu', self.cpu_slider, cv), ('gpu', self.gpu_slider, gv)):
+                handler = self.slider_handlers[side]
+                slider.handler_block(handler)
+                try:
+                    slider.set_value(value)
+                finally:
+                    slider.handler_unblock(handler)
             self.run_helper('both', str(cv), str(gv))
 
     def update_badge(self, badge, temp):

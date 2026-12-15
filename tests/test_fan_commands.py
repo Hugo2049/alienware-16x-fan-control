@@ -4,7 +4,9 @@ from threading import Event
 import pytest
 
 import fan_commands
-from fan_commands import FanCommands, NOT_INSTALLED, REJECTED, helper_message, invoke_helper
+from fan_commands import (
+    FanCommands, FanSliderDebounce, NOT_INSTALLED, REJECTED, helper_message, invoke_helper,
+)
 
 
 @pytest.mark.parametrize(('code', 'stderr', 'message'), [
@@ -62,3 +64,33 @@ def test_close_waits_for_in_flight_command_and_drops_the_queue(monkeypatch, firs
     if restored:
         expected.append((('profile', 'balanced'), 3))
     assert calls == expected
+
+
+def test_debounce_sends_only_the_latest_speed_and_can_cancel():
+    timers = {}
+    calls = []
+    next_id = iter(range(1, 10))
+
+    def schedule(delay, callback):
+        assert delay == 300
+        source_id = next(next_id)
+        timers[source_id] = callback
+        return source_id
+
+    def fire(source_id):
+        assert timers.pop(source_id)() is False
+
+    debounce = FanSliderDebounce(schedule, timers.pop, lambda *args: calls.append(args))
+    debounce.change('cpu', 40)
+    debounce.change('cpu', 41)
+    debounce.change('gpu', 62)
+    assert calls == []
+    assert set(timers) == {2, 3}
+    fire(2)
+    assert calls == [('cpu', '41')]
+
+    debounce.cancel()
+    assert not timers
+    debounce.change('gpu', 63)
+    fire(4)
+    assert calls == [('cpu', '41'), ('gpu', '63')]
