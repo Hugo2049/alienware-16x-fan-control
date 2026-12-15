@@ -3,9 +3,10 @@ import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GLib
-import subprocess, math
+import subprocess, math, os
 
-HELPER   = '/home/hbwal/Desktop/fanController/fan_helper.sh'
+# Resolve the helper next to this script so the app works from any clone location
+HELPER   = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'fan_helper.sh')
 CPU_COLOR = (0.216, 0.540, 0.867)
 GPU_COLOR = (0.114, 0.620, 0.459)
 MAX_RPM   = 7000
