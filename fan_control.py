@@ -14,6 +14,7 @@ gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, GLib
 from fan_commands import FanCommands, FanSliderDebounce, NOT_INSTALLED
 from sensors import get_cpu_temp, get_fan_rpm, get_gpu_name, get_gpu_state, get_gpu_temp
+from settings import load_settings, save_settings
 
 INSTALLED_HELPER = '/usr/local/libexec/alienware-fan-control/fan-helper'
 HELPER = INSTALLED_HELPER if os.path.exists(INSTALLED_HELPER) else os.path.join(
@@ -220,7 +221,7 @@ class FanApp(Adw.Application):
         self.win = None
         self.commands = FanCommands(HELPER)
         self.slider_debounce = FanSliderDebounce(GLib.timeout_add, GLib.source_remove, self.run_helper)
-        self.restore_on_exit = True
+        self.settings = load_settings()
         self.closing = False
 
     def on_activate(self, app):
@@ -238,6 +239,7 @@ class FanApp(Adw.Application):
 
         tb = Adw.ToolbarView()
         header = Adw.HeaderBar()
+        header.pack_end(self.create_settings_menu())
         tb.add_top_bar(header)
         self.helper_banner = Adw.Banner()
         tb.add_top_bar(self.helper_banner)
@@ -397,6 +399,8 @@ class FanApp(Adw.Application):
         self.temp_graph.set_margin_top(4)
         self.temp_graph.set_margin_bottom(10)
         gcard.append(self.temp_graph)
+        self.temp_card = gcard
+        self.temp_card.set_visible(self.settings['show_temp_graph'])
         root.append(gcard)
 
         # RPM graph
@@ -415,6 +419,8 @@ class FanApp(Adw.Application):
         self.rpm_graph.set_margin_top(4)
         self.rpm_graph.set_margin_bottom(10)
         rcard.append(self.rpm_graph)
+        self.rpm_card = rcard
+        self.rpm_card.set_visible(self.settings['show_rpm_graph'])
         root.append(rcard)
 
         scroller = Gtk.ScrolledWindow(
@@ -428,6 +434,37 @@ class FanApp(Adw.Application):
 
         self.update_sensors()
         GLib.timeout_add(2000, self.update_sensors)
+
+    def create_settings_menu(self):
+        menu = Gtk.MenuButton(icon_name='open-menu-symbolic', tooltip_text='Settings')
+        popover = Gtk.Popover()
+        preferences = Adw.PreferencesGroup()
+        preferences.set_margin_top(8)
+        preferences.set_margin_bottom(8)
+        preferences.set_margin_start(8)
+        preferences.set_margin_end(8)
+
+        for key, title in (
+            ('show_temp_graph', 'Show temperature graph'),
+            ('show_rpm_graph', 'Show fan RPM graph'),
+            ('use_nvidia', 'Read GPU temperature from NVIDIA when the GPU is awake'),
+            ('restore_on_exit', 'Restore automatic control on exit'),
+        ):
+            row = Adw.SwitchRow(title=title, active=self.settings[key])
+            row.connect('notify::active', self.on_setting_changed, key)
+            preferences.add(row)
+
+        popover.set_child(preferences)
+        menu.set_popover(popover)
+        return menu
+
+    def on_setting_changed(self, row, _property, key):
+        self.settings[key] = row.get_active()
+        self.temp_card.set_visible(self.settings['show_temp_graph'])
+        self.rpm_card.set_visible(self.settings['show_rpm_graph'])
+        if key == 'use_nvidia':
+            self.update_sensors()
+        save_settings(self.settings)
 
     def run_helper(self, *args):
         if self.closing:
@@ -456,7 +493,7 @@ class FanApp(Adw.Application):
         self.closing = True
         self.slider_debounce.cancel()
         self.win.set_sensitive(False)
-        self.commands.close(self.restore_on_exit, lambda: GLib.idle_add(self.quit))
+        self.commands.close(self.settings['restore_on_exit'], lambda: GLib.idle_add(self.quit))
 
     def set_manual(self):
         for b in self.preset_btns.values():
@@ -510,7 +547,7 @@ class FanApp(Adw.Application):
         cpu_rpm  = get_fan_rpm(1)
         gpu_rpm  = get_fan_rpm(2)
         cpu_temp = get_cpu_temp()
-        gpu_temp = get_gpu_temp()
+        gpu_temp = get_gpu_temp(use_nvidia=self.settings['use_nvidia'])
 
         if self.manual_mode:
             cpu_pct = int(self.cpu_slider.get_value())

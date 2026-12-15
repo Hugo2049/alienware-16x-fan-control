@@ -45,6 +45,7 @@ install -D "${owners[@]}" -m 0755 -- "$source_dir/fan_helper.sh" "$destdir$helpe
 install "${owners[@]}" -m 0755 -- "$source_dir/fan_control.py" "$destdir$app/fan_control.py"
 install "${owners[@]}" -m 0644 -- "$source_dir/sensors.py" "$destdir$app/sensors.py"
 install "${owners[@]}" -m 0644 -- "$source_dir/fan_commands.py" "$destdir$app/fan_commands.py"
+install "${owners[@]}" -m 0644 -- "$source_dir/settings.py" "$destdir$app/settings.py"
 install -D "${owners[@]}" -m 0755 -- "$source_dir/alienware-fan-control" "$destdir/usr/local/bin/alienware-fan-control"
 install -D "${owners[@]}" -m 0644 -- "$source_dir/alienware-fan-control.desktop" "$destdir/usr/local/share/applications/alienware-fan-control.desktop"
 install -D "${owners[@]}" -m 0644 -- "$scratch/modules-load" "$destdir/etc/modules-load.d/alienware-fan-control.conf"
