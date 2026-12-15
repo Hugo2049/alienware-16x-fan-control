@@ -34,7 +34,7 @@ call_acpi() {
         echo 'acpi_call kernel module is not loaded' >&2
         exit 4
     fi
-    if ! printf '%s\n' "$1" > "$ACPI_CALL" || ! result=$(< "$ACPI_CALL"); then
+    if ! printf '%s\n' "$1" > "$ACPI_CALL" || ! result=$(tr -d '\0' < "$ACPI_CALL"); then
         echo 'ACPI call failed' >&2
         exit 5
     fi
